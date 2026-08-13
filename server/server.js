@@ -5,6 +5,8 @@ require("dotenv").config();
 const connectDB = require("./config/db");
 
 const userRoutes = require("./routes/userRoutes");
+const providerRoutes = require("./routes/providerRoutes");
+const serviceRoutes = require("./routes/serviceRoutes");
 
 const app = express();
 
@@ -17,6 +19,8 @@ app.use(cors());
 app.use(express.json());
 
 app.use("/api/users", userRoutes);
+app.use("/api/providers", providerRoutes);
+app.use("/api/services", serviceRoutes);
 
 // Test route
 app.get("/", (req, res) => {
