@@ -1,6 +1,8 @@
 const User = require("../models/User");
 const ProviderProfile = require("../models/ProviderProfile");
 const Service = require("../models/Service");
+const mongoose = require("mongoose");
+const { isProviderCurrentlyAvailable } = require("../utils/providerAvailability");
 
 const createProviderProfile = async (req, res) => {
     try {
@@ -132,7 +134,131 @@ const getProviderProfile = async (req, res) => {
     }
 };
 
+const getNearbyProviders = async (req, res) => {
+    try {
+        const {
+            longitude,
+            latitude,
+            radius = 5,
+            serviceId
+        } = req.query;
+
+        if (!serviceId) {
+            return res.status(400).json({
+                success: false,
+                message: "serviceId is required"
+            });
+        }
+
+        if (!mongoose.Types.ObjectId.isValid(serviceId)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid serviceId"
+            });
+        }
+
+        const serviceObjectId = new mongoose.Types.ObjectId(serviceId);
+
+        const longitudeNumber = Number(longitude);
+        const latitudeNumber = Number(latitude);
+        const radiusNumber = Number(radius);
+
+        if (
+            Number.isNaN(longitudeNumber) ||
+            Number.isNaN(latitudeNumber) ||
+            Number.isNaN(radiusNumber)
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Longitude, latitude and radius must be valid numbers"
+            });
+        }
+
+        if (
+            longitudeNumber < -180 ||
+            longitudeNumber > 180 ||
+            latitudeNumber < -90 ||
+            latitudeNumber > 90
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid coordinates"
+            });
+        }
+
+        if (radiusNumber <= 0) {
+            return res.status(400).json({
+                success: false,
+                message: "Radius must be greater than 0"
+            });
+        }
+
+        const nearbyUsers = await User.aggregate([
+            {
+                $geoNear: {
+                    near: {
+                        type: "Point",
+                        coordinates: [
+                            longitudeNumber,
+                            latitudeNumber
+                        ]
+                    },
+                    key: "location",
+                    distanceField: "distanceInMeters",
+                    maxDistance: radiusNumber * 1000,
+                    spherical: true
+                }
+            },
+            {
+                $match: {
+                    role: "provider",
+                    isActive: true
+                }
+            },
+            {
+                $lookup: {
+                    from: "providerprofiles",
+                    localField: "_id",
+                    foreignField: "user",
+                    as: "providerProfile"
+                }
+            },
+            {
+                $unwind: "$providerProfile"
+            },
+            {
+                $match: {
+                    "providerProfile.services.service": serviceObjectId
+                }
+            }
+        ]);
+
+        const availableProviders = nearbyUsers.filter((provider) => {
+            return isProviderCurrentlyAvailable(
+                provider.providerProfile.availability
+            );
+        });
+
+        res.status(200).json({
+            success: true,
+            count: availableProviders.length,
+            radiusInKm: radiusNumber,
+            providers: availableProviders
+        });
+
+    } catch (error) {
+        res.status(500).json({
+            success: false,
+            message: "Failed to find nearby providers",
+            error: error.message
+        });
+    }
+};
+
+
+
 module.exports = {
     createProviderProfile,
-    getProviderProfile
+    getProviderProfile,
+    getNearbyProviders
 };
