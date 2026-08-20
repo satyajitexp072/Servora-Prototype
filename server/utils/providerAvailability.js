@@ -1,19 +1,45 @@
-const getCurrentDay = () => {
-    return new Intl.DateTimeFormat("en-US", {
-        weekday: "long",
-        timeZone: "Asia/Kolkata"
-    })
-        .format(new Date())
-        .toLowerCase();
-};
+const TIMEZONE = "Asia/Kolkata";
 
-const getCurrentTime = () => {
-    return new Intl.DateTimeFormat("en-GB", {
+const getZonedDateParts = (date, timeZone = TIMEZONE) => {
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone,
+        weekday: "long",
         hour: "2-digit",
         minute: "2-digit",
-        hour12: false,
-        timeZone: "Asia/Kolkata"
-    }).format(new Date());
+        hourCycle: "h23"
+    }).formatToParts(date);
+
+    const get = (type) => parts.find((part) => part.type === type)?.value || "";
+
+    return {
+        day: get("weekday").toLowerCase(),
+        time: `${get("hour")}:${get("minute")}`
+    };
+};
+
+const isWithinWorkingHours = (availability, date) => {
+    if (!availability) {
+        return false;
+    }
+
+    if (availability.is24x7 === true) {
+        return true;
+    }
+
+    const { day, time } = getZonedDateParts(date);
+    const workingHours = Array.isArray(availability.workingHours)
+        ? availability.workingHours
+        : [];
+
+    const schedule = workingHours.find(
+        (item) => item.day === day && item.isWorking === true
+    );
+
+    if (!schedule || !schedule.startTime || !schedule.endTime) {
+        return false;
+    }
+
+    return time >= schedule.startTime && time <= schedule.endTime;
 };
 
 const isProviderCurrentlyAvailable = (availability) => {
@@ -21,35 +47,46 @@ const isProviderCurrentlyAvailable = (availability) => {
         return false;
     }
 
-    // Provider must manually be marked as available
     if (availability.status !== "available") {
         return false;
     }
 
-    // 24x7 providers are available at any time
-    if (availability.is24x7 === true) {
-        return true;
+    return isWithinWorkingHours(availability, new Date());
+};
+
+const parseScheduledAt = (scheduledAt) => {
+    if (scheduledAt === null || scheduledAt === undefined || scheduledAt === "") {
+        return { value: null };
     }
 
-    const currentDay = getCurrentDay();
-    const currentTime = getCurrentTime();
+    const date = new Date(scheduledAt);
 
-    const todaySchedule = availability.workingHours.find(
-        (schedule) =>
-            schedule.day === currentDay &&
-            schedule.isWorking === true
-    );
+    if (Number.isNaN(date.getTime())) {
+        return { error: "scheduledAt must be a valid date" };
+    }
 
-    if (!todaySchedule) {
+    return { value: date };
+};
+
+const isProviderAvailableAt = (availability, scheduledAt) => {
+    if (!availability || !scheduledAt) {
         return false;
     }
 
-    return (
-        currentTime >= todaySchedule.startTime &&
-        currentTime <= todaySchedule.endTime
-    );
+    const date = scheduledAt instanceof Date ? scheduledAt : new Date(scheduledAt);
+
+    if (Number.isNaN(date.getTime())) {
+        return false;
+    }
+
+    return isWithinWorkingHours(availability, date);
 };
 
 module.exports = {
-    isProviderCurrentlyAvailable
+    TIMEZONE,
+    getZonedDateParts,
+    isWithinWorkingHours,
+    isProviderCurrentlyAvailable,
+    isProviderAvailableAt,
+    parseScheduledAt
 };

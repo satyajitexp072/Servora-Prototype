@@ -1,11 +1,13 @@
+const mongoose = require("mongoose");
 const User = require("../models/User");
 const ProviderProfile = require("../models/ProviderProfile");
 const Service = require("../models/Service");
-const mongoose = require("mongoose");
 const { isProviderCurrentlyAvailable } = require("../utils/providerAvailability");
+const { sendError, handleServerError } = require("../utils/http");
 
 const createProviderProfile = async (req, res) => {
     try {
+        const body = req.body || {};
         const {
             userId,
             businessName,
@@ -15,68 +17,46 @@ const createProviderProfile = async (req, res) => {
             services,
             diagnosisFee,
             availability
-        } = req.body;
+        } = body;
 
-        // Check whether the user exists
+        if (!mongoose.Types.ObjectId.isValid(userId)) {
+            return sendError(res, 400, "Invalid userId");
+        }
+
         const user = await User.findById(userId);
 
         if (!user) {
-            return res.status(404).json({
-                success: false,
-                message: "User not found"
-            });
+            return sendError(res, 404, "User not found");
         }
 
-        // Only providers can create a provider profile
         if (user.role !== "provider") {
-            return res.status(403).json({
-                success: false,
-                message: "Only provider users can create a provider profile"
-            });
+            return sendError(res, 403, "Only provider users can create a provider profile");
         }
 
-        // Prevent duplicate provider profiles
         const existingProfile = await ProviderProfile.findOne({
             user: userId
         });
 
         if (existingProfile) {
-            return res.status(409).json({
-                success: false,
-                message: "Provider profile already exists"
-            });
+            return sendError(res, 409, "Provider profile already exists");
         }
 
-        // Validate the services
         if (!Array.isArray(services) || services.length === 0) {
-            return res.status(400).json({
-                success: false,
-                message: "At least one service is required"
-            });
+            return sendError(res, 400, "At least one service is required");
         }
 
         for (const item of services) {
             const service = await Service.findById(item.service);
 
             if (!service || !service.isActive) {
-                return res.status(400).json({
-                    success: false,
-                    message: `Invalid service: ${item.service}`
-                });
+                return sendError(res, 400, `Invalid service: ${item.service}`);
             }
 
-            if (
-                typeof item.price !== "number" ||
-                item.price < 0
-            ) {
-                return res.status(400).json({
-                    success: false,
-                    message: "Service price must be a valid non-negative number"
-                });
+            if (typeof item.price !== "number" || item.price < 0) {
+                return sendError(res, 400, "Service price must be a valid non-negative number");
             }
         }
 
-        // Create provider profile
         const providerProfile = await ProviderProfile.create({
             user: userId,
             businessName,
@@ -93,13 +73,8 @@ const createProviderProfile = async (req, res) => {
             message: "Provider profile created successfully",
             providerProfile
         });
-
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: "Failed to create provider profile",
-            error: error.message
-        });
+        return handleServerError(res, error, "Failed to create provider profile");
     }
 };
 
@@ -110,27 +85,67 @@ const getProviderProfile = async (req, res) => {
         const providerProfile = await ProviderProfile.findOne({
             user: userId
         })
-            .populate("user", "name phone email profileImage location")
+            .populate("user", "name phone email profileImage location isActive")
             .populate("services.service", "name category description");
 
         if (!providerProfile) {
-            return res.status(404).json({
-                success: false,
-                message: "Provider profile not found"
-            });
+            return sendError(res, 404, "Provider profile not found");
         }
 
         res.status(200).json({
             success: true,
-            providerProfile
+            providerProfile,
+            isCurrentlyAvailable: isProviderCurrentlyAvailable(
+                providerProfile.availability
+            )
         });
-
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: "Failed to fetch provider profile",
-            error: error.message
+        return handleServerError(res, error, "Failed to fetch provider profile");
+    }
+};
+
+const updateProviderAvailability = async (req, res) => {
+    try {
+        const { userId } = req.params;
+        const body = req.body || {};
+        const { status, is24x7, workingHours } = body;
+
+        const providerProfile = await ProviderProfile.findOne({ user: userId });
+
+        if (!providerProfile) {
+            return sendError(res, 404, "Provider profile not found");
+        }
+
+        if (status !== undefined) {
+            if (!["available", "busy", "offline"].includes(status)) {
+                return sendError(res, 400, "Invalid availability status");
+            }
+            providerProfile.availability.status = status;
+        }
+
+        if (is24x7 !== undefined) {
+            providerProfile.availability.is24x7 = Boolean(is24x7);
+        }
+
+        if (workingHours !== undefined) {
+            if (!Array.isArray(workingHours)) {
+                return sendError(res, 400, "workingHours must be an array");
+            }
+            providerProfile.availability.workingHours = workingHours;
+        }
+
+        await providerProfile.save();
+
+        res.status(200).json({
+            success: true,
+            message: "Availability updated successfully",
+            availability: providerProfile.availability,
+            isCurrentlyAvailable: isProviderCurrentlyAvailable(
+                providerProfile.availability
+            )
         });
+    } catch (error) {
+        return handleServerError(res, error, "Failed to update availability");
     }
 };
 
@@ -144,17 +159,11 @@ const getNearbyProviders = async (req, res) => {
         } = req.query;
 
         if (!serviceId) {
-            return res.status(400).json({
-                success: false,
-                message: "serviceId is required"
-            });
+            return sendError(res, 400, "serviceId is required");
         }
 
         if (!mongoose.Types.ObjectId.isValid(serviceId)) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid serviceId"
-            });
+            return sendError(res, 400, "Invalid serviceId");
         }
 
         const serviceObjectId = new mongoose.Types.ObjectId(serviceId);
@@ -168,10 +177,7 @@ const getNearbyProviders = async (req, res) => {
             Number.isNaN(latitudeNumber) ||
             Number.isNaN(radiusNumber)
         ) {
-            return res.status(400).json({
-                success: false,
-                message: "Longitude, latitude and radius must be valid numbers"
-            });
+            return sendError(res, 400, "Longitude, latitude and radius must be valid numbers");
         }
 
         if (
@@ -180,17 +186,11 @@ const getNearbyProviders = async (req, res) => {
             latitudeNumber < -90 ||
             latitudeNumber > 90
         ) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid coordinates"
-            });
+            return sendError(res, 400, "Invalid coordinates");
         }
 
         if (radiusNumber <= 0) {
-            return res.status(400).json({
-                success: false,
-                message: "Radius must be greater than 0"
-            });
+            return sendError(res, 400, "Radius must be greater than 0");
         }
 
         const nearbyUsers = await User.aggregate([
@@ -233,32 +233,31 @@ const getNearbyProviders = async (req, res) => {
             }
         ]);
 
-        const availableProviders = nearbyUsers.filter((provider) => {
-            return isProviderCurrentlyAvailable(
+        const providers = nearbyUsers.map((provider) => {
+            const isCurrentlyAvailable = isProviderCurrentlyAvailable(
                 provider.providerProfile.availability
             );
+
+            return {
+                ...provider,
+                isCurrentlyAvailable
+            };
         });
 
         res.status(200).json({
             success: true,
-            count: availableProviders.length,
+            count: providers.length,
             radiusInKm: radiusNumber,
-            providers: availableProviders
+            providers
         });
-
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: "Failed to find nearby providers",
-            error: error.message
-        });
+        return handleServerError(res, error, "Failed to find nearby providers");
     }
 };
-
-
 
 module.exports = {
     createProviderProfile,
     getProviderProfile,
-    getNearbyProviders
+    getNearbyProviders,
+    updateProviderAvailability
 };

@@ -1,8 +1,15 @@
+const mongoose = require("mongoose");
 const User = require("../models/User");
+const { sendError, handleServerError } = require("../utils/http");
 
 const createUser = async (req, res) => {
     try {
-        const { name, phone, email, role, profileImage, location } = req.body;
+        const body = req.body || {};
+        const { name, phone, email, role, profileImage, location } = body;
+
+        if (!name || !phone) {
+            return sendError(res, 400, "Name and phone are required");
+        }
 
         const user = await User.create({
             name,
@@ -19,27 +26,49 @@ const createUser = async (req, res) => {
             user
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: "Failed to create user",
-            error: error.message
+        if (error.code === 11000) {
+            return sendError(res, 409, "A user with this phone already exists");
+        }
+
+        return handleServerError(res, error, "Failed to create user");
+    }
+};
+
+const getUserById = async (req, res) => {
+    try {
+        const { userId } = req.params;
+
+        if (!mongoose.Types.ObjectId.isValid(userId)) {
+            return sendError(res, 400, "Invalid userId");
+        }
+
+        const user = await User.findById(userId);
+
+        if (!user) {
+            return sendError(res, 404, "User not found");
+        }
+
+        res.status(200).json({
+            success: true,
+            user
         });
+    } catch (error) {
+        return handleServerError(res, error, "Failed to fetch user");
     }
 };
 
 const updateUserLocation = async (req, res) => {
     try {
         const { userId } = req.params;
-        const { longitude, latitude } = req.body;
+        const body = req.body || {};
+        const { longitude, latitude } = body;
 
-        if (
-            typeof longitude !== "number" ||
-            typeof latitude !== "number"
-        ) {
-            return res.status(400).json({
-                success: false,
-                message: "Longitude and latitude must be numbers"
-            });
+        if (!mongoose.Types.ObjectId.isValid(userId)) {
+            return sendError(res, 400, "Invalid userId");
+        }
+
+        if (typeof longitude !== "number" || typeof latitude !== "number") {
+            return sendError(res, 400, "Longitude and latitude must be numbers");
         }
 
         if (
@@ -48,10 +77,7 @@ const updateUserLocation = async (req, res) => {
             latitude < -90 ||
             latitude > 90
         ) {
-            return res.status(400).json({
-                success: false,
-                message: "Invalid coordinates"
-            });
+            return sendError(res, 400, "Invalid coordinates");
         }
 
         const user = await User.findByIdAndUpdate(
@@ -69,10 +95,7 @@ const updateUserLocation = async (req, res) => {
         );
 
         if (!user) {
-            return res.status(404).json({
-                success: false,
-                message: "User not found"
-            });
+            return sendError(res, 404, "User not found");
         }
 
         res.status(200).json({
@@ -80,17 +103,13 @@ const updateUserLocation = async (req, res) => {
             message: "Location updated successfully",
             location: user.location
         });
-
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: "Failed to update location",
-            error: error.message
-        });
+        return handleServerError(res, error, "Failed to update location");
     }
 };
 
 module.exports = {
     createUser,
+    getUserById,
     updateUserLocation
 };

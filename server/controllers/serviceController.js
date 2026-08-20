@@ -1,14 +1,13 @@
 const Service = require("../models/Service");
+const { sendError, handleServerError } = require("../utils/http");
 
 const createService = async (req, res) => {
     try {
-        const { name, category, description, icon } = req.body;
+        const body = req.body || {};
+        const { name, category, description, icon } = body;
 
         if (!name || !category) {
-            return res.status(400).json({
-                success: false,
-                message: "Service name and category are required"
-            });
+            return sendError(res, 400, "Service name and category are required");
         }
 
         const existingService = await Service.findOne({
@@ -17,10 +16,7 @@ const createService = async (req, res) => {
         });
 
         if (existingService) {
-            return res.status(409).json({
-                success: false,
-                message: "Service already exists"
-            });
+            return sendError(res, 409, "Service already exists");
         }
 
         const service = await Service.create({
@@ -36,11 +32,7 @@ const createService = async (req, res) => {
             service
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: "Failed to create service",
-            error: error.message
-        });
+        return handleServerError(res, error, "Failed to create service");
     }
 };
 
@@ -56,11 +48,7 @@ const getServices = async (req, res) => {
             services
         });
     } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: "Failed to fetch services",
-            error: error.message
-        });
+        return handleServerError(res, error, "Failed to fetch services");
     }
 };
 
